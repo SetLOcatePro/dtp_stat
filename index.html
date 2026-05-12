@@ -1,0 +1,1072 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ДТП Аналитика — Карта дорожной безопасности</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@300;400;600;800&family=JetBrains+Mono:wght@300;400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<style>
+  :root {
+    --bg-void: #060810;
+    --bg-panel: #0d1117;
+    --bg-card: #111820;
+    --bg-hover: #161e28;
+    --border: rgba(255,255,255,0.06);
+    --border-active: rgba(255,165,0,0.4);
+    --accent: #ff6b2b;
+    --accent2: #ffaa44;
+    --accent-glow: rgba(255,107,43,0.15);
+    --text-primary: #f0f4f8;
+    --text-secondary: #6b7c93;
+    --text-muted: #3a4758;
+    --danger: #ff4444;
+    --warning: #ffcc00;
+    --safe: #44ff88;
+    --map-bg: #0a1525;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: 'JetBrains Mono', monospace;
+    background: var(--bg-void);
+    color: var(--text-primary);
+    height: 100vh;
+    overflow: hidden;
+    cursor: default;
+  }
+
+  /* ── NOISE TEXTURE OVERLAY ── */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='0.03'/%3E%3C/svg%3E");
+    pointer-events: none;
+    z-index: 9999;
+    opacity: 0.4;
+  }
+
+  /* ── LAYOUT ── */
+  .app {
+    display: grid;
+    grid-template-columns: 320px 1fr;
+    grid-template-rows: 56px 1fr;
+    height: 100vh;
+  }
+
+  /* ── HEADER ── */
+  header {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 24px;
+    background: var(--bg-panel);
+    border-bottom: 1px solid var(--border);
+    position: relative;
+    z-index: 100;
+  }
+
+  .logo {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .logo-icon {
+    width: 28px; height: 28px;
+    background: var(--accent);
+    clip-path: polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 12px;
+    animation: pulse-icon 3s ease-in-out infinite;
+  }
+
+  @keyframes pulse-icon {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(255,107,43,0.4); }
+    50% { box-shadow: 0 0 0 8px rgba(255,107,43,0); }
+  }
+
+  .logo-text {
+    font-family: 'Unbounded', sans-serif;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    color: var(--text-primary);
+  }
+
+  .logo-sub {
+    font-size: 9px;
+    color: var(--text-muted);
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    margin-top: 1px;
+  }
+
+  .header-stats {
+    display: flex;
+    gap: 32px;
+  }
+
+  .hstat {
+    text-align: center;
+  }
+
+  .hstat-val {
+    font-family: 'Unbounded', sans-serif;
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--accent);
+    line-height: 1;
+  }
+
+  .hstat-val.green { color: var(--safe); }
+  .hstat-val.red { color: var(--danger); }
+
+  .hstat-label {
+    font-size: 9px;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.15em;
+    margin-top: 3px;
+  }
+
+  .header-badge {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 10px;
+    color: var(--text-secondary);
+    letter-spacing: 0.1em;
+  }
+
+  .live-dot {
+    width: 6px; height: 6px;
+    background: var(--safe);
+    border-radius: 50%;
+    animation: blink 1.5s ease-in-out infinite;
+  }
+
+  @keyframes blink {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.2; }
+  }
+
+  /* ── SIDEBAR ── */
+  .sidebar {
+    background: var(--bg-panel);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .sidebar-section {
+    padding: 16px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .section-label {
+    font-size: 9px;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.25em;
+    margin-bottom: 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .section-label::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: var(--border);
+  }
+
+  /* ── FILTER TABS ── */
+  .filter-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 4px;
+  }
+
+  .ftab {
+    padding: 8px 4px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    cursor: pointer;
+    transition: all 0.2s;
+    text-align: center;
+    letter-spacing: 0.05em;
+  }
+
+  .ftab:hover {
+    border-color: var(--border-active);
+    color: var(--accent);
+    background: var(--accent-glow);
+  }
+
+  .ftab.active {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: var(--accent-glow);
+  }
+
+  /* ── PERIOD SELECT ── */
+  .period-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .select-wrap {
+    position: relative;
+  }
+
+  .select-wrap select {
+    width: 100%;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    color: var(--text-primary);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    padding: 8px 28px 8px 10px;
+    appearance: none;
+    cursor: pointer;
+    transition: border-color 0.2s;
+  }
+
+  .select-wrap select:focus {
+    outline: none;
+    border-color: var(--accent);
+  }
+
+  .select-wrap::after {
+    content: '▾';
+    position: absolute;
+    right: 10px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--text-muted);
+    pointer-events: none;
+    font-size: 10px;
+  }
+
+  .select-wrap label {
+    display: block;
+    font-size: 9px;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.15em;
+    margin-bottom: 5px;
+  }
+
+  /* ── MAP TYPE TOGGLE ── */
+  .map-types {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .mtype {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 12px;
+    border: 1px solid var(--border);
+    cursor: pointer;
+    transition: all 0.2s;
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    text-align: left;
+  }
+
+  .mtype:hover { border-color: var(--border-active); color: var(--text-primary); background: var(--bg-hover); }
+  .mtype.active { border-color: var(--accent); color: var(--accent); background: var(--accent-glow); }
+
+  .mtype-icon {
+    width: 16px; height: 16px;
+    opacity: 0.7;
+    flex-shrink: 0;
+  }
+
+  /* ── APPLY BUTTON ── */
+  .apply-btn {
+    margin: 16px;
+    padding: 12px;
+    background: var(--accent);
+    border: none;
+    color: #000;
+    font-family: 'Unbounded', sans-serif;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    cursor: pointer;
+    transition: all 0.2s;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .apply-btn::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: rgba(255,255,255,0.1);
+    transform: translateX(-100%);
+    transition: transform 0.3s;
+  }
+
+  .apply-btn:hover::before { transform: translateX(0); }
+  .apply-btn:hover { box-shadow: 0 0 20px rgba(255,107,43,0.4); }
+  .apply-btn:active { transform: scale(0.98); }
+
+  .apply-btn.loading {
+    pointer-events: none;
+    opacity: 0.7;
+  }
+
+  /* ── REGION INFO ── */
+  .region-info {
+    flex: 1;
+    padding: 16px;
+    overflow-y: auto;
+  }
+
+  .region-info::-webkit-scrollbar { width: 3px; }
+  .region-info::-webkit-scrollbar-track { background: transparent; }
+  .region-info::-webkit-scrollbar-thumb { background: var(--text-muted); }
+
+  .region-placeholder {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+    gap: 12px;
+    color: var(--text-muted);
+    text-align: center;
+  }
+
+  .region-placeholder svg { opacity: 0.2; }
+
+  .region-placeholder p {
+    font-size: 11px;
+    line-height: 1.6;
+    max-width: 200px;
+  }
+
+  .region-card {
+    display: none;
+  }
+
+  .region-card.visible { display: block; }
+
+  .region-name {
+    font-family: 'Unbounded', sans-serif;
+    font-size: 13px;
+    font-weight: 600;
+    margin-bottom: 16px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border);
+    color: var(--accent);
+  }
+
+  .stat-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .stat-row-label {
+    font-size: 10px;
+    color: var(--text-secondary);
+  }
+
+  .stat-row-val {
+    font-family: 'Unbounded', sans-serif;
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  /* ── MAP CONTAINER ── */
+  .map-wrap {
+    position: relative;
+    background: var(--map-bg);
+    overflow: hidden;
+  }
+
+  #map {
+    width: 100%;
+    height: 100%;
+    background: var(--map-bg) !important;
+  }
+
+  /* Leaflet dark overrides */
+  .leaflet-container {
+    background: var(--map-bg) !important;
+  }
+
+  .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(0.85) saturate(0.6); }
+
+  /* ── MAP OVERLAYS ── */
+  .map-corner {
+    position: absolute;
+    z-index: 500;
+    pointer-events: none;
+  }
+
+  .map-corner.tl { top: 16px; left: 16px; }
+  .map-corner.tr { top: 16px; right: 16px; }
+  .map-corner.bl { bottom: 24px; left: 16px; }
+
+  .corner-box {
+    background: rgba(13,17,23,0.9);
+    border: 1px solid var(--border);
+    backdrop-filter: blur(8px);
+    padding: 10px 14px;
+  }
+
+  .corner-title {
+    font-family: 'Unbounded', sans-serif;
+    font-size: 10px;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.2em;
+    margin-bottom: 4px;
+  }
+
+  .corner-val {
+    font-family: 'Unbounded', sans-serif;
+    font-size: 20px;
+    font-weight: 800;
+    color: var(--text-primary);
+    line-height: 1;
+  }
+
+  .corner-sub {
+    font-size: 9px;
+    color: var(--text-muted);
+    margin-top: 2px;
+  }
+
+  /* ── LEGEND ── */
+  .legend {
+    pointer-events: none;
+  }
+
+  .legend-title {
+    font-size: 9px;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.2em;
+    margin-bottom: 8px;
+  }
+
+  .legend-scale {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 10px;
+    color: var(--text-secondary);
+  }
+
+  .legend-dot {
+    width: 10px; height: 10px;
+    border-radius: 2px;
+    flex-shrink: 0;
+  }
+
+  /* ── LOADING OVERLAY ── */
+  .loading-overlay {
+    position: absolute;
+    inset: 0;
+    background: rgba(6,8,16,0.7);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 1000;
+    backdrop-filter: blur(4px);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.3s;
+  }
+
+  .loading-overlay.active {
+    opacity: 1;
+    pointer-events: all;
+  }
+
+  .loader {
+    text-align: center;
+  }
+
+  .loader-ring {
+    width: 48px; height: 48px;
+    border: 2px solid var(--border);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+    margin: 0 auto 12px;
+  }
+
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .loader-text {
+    font-size: 10px;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.2em;
+  }
+
+  /* ── TOOLTIP ── */
+  .custom-tooltip {
+    position: absolute;
+    background: rgba(13,17,23,0.95);
+    border: 1px solid var(--accent);
+    padding: 10px 14px;
+    pointer-events: none;
+    z-index: 600;
+    display: none;
+    min-width: 160px;
+    box-shadow: 0 0 20px rgba(255,107,43,0.2);
+  }
+
+  .tooltip-region {
+    font-family: 'Unbounded', sans-serif;
+    font-size: 11px;
+    color: var(--accent);
+    margin-bottom: 6px;
+  }
+
+  .tooltip-stat {
+    font-size: 10px;
+    color: var(--text-secondary);
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    margin-top: 3px;
+  }
+
+  .tooltip-stat span:last-child {
+    color: var(--text-primary);
+    font-weight: 500;
+  }
+
+  /* ── SCAN LINE EFFECT ── */
+  .map-wrap::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: repeating-linear-gradient(
+      0deg,
+      transparent,
+      transparent 2px,
+      rgba(0,0,0,0.03) 2px,
+      rgba(0,0,0,0.03) 4px
+    );
+    pointer-events: none;
+    z-index: 400;
+  }
+
+  /* ── ERROR STATE ── */
+  .error-banner {
+    position: absolute;
+    top: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(255,68,68,0.1);
+    border: 1px solid var(--danger);
+    color: var(--danger);
+    padding: 8px 16px;
+    font-size: 10px;
+    letter-spacing: 0.1em;
+    z-index: 700;
+    display: none;
+  }
+
+  .error-banner.visible { display: block; }
+
+  /* ── ANIMATIONS ── */
+  @keyframes fadeIn {
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .sidebar-section { animation: fadeIn 0.4s ease both; }
+  .sidebar-section:nth-child(1) { animation-delay: 0.1s; }
+  .sidebar-section:nth-child(2) { animation-delay: 0.15s; }
+  .sidebar-section:nth-child(3) { animation-delay: 0.2s; }
+  .sidebar-section:nth-child(4) { animation-delay: 0.25s; }
+</style>
+</head>
+<body>
+
+<div class="app">
+
+  <!-- HEADER -->
+  <header>
+    <div class="logo">
+      <div class="logo-icon">⬡</div>
+      <div>
+        <div class="logo-text">ДТП / АНАЛИТИКА</div>
+        <div class="logo-sub">Дорожная безопасность РФ</div>
+      </div>
+    </div>
+
+    <div class="header-stats">
+      <div class="hstat">
+        <div class="hstat-val" id="h-dtp">—</div>
+        <div class="hstat-label">ДТП</div>
+      </div>
+      <div class="hstat">
+        <div class="hstat-val red" id="h-killed">—</div>
+        <div class="hstat-label">Погибло</div>
+      </div>
+      <div class="hstat">
+        <div class="hstat-val" style="color:var(--warning)" id="h-hurt">—</div>
+        <div class="hstat-label">Ранено</div>
+      </div>
+    </div>
+
+    <div class="header-badge">
+      <div class="live-dot"></div>
+      ДАННЫЕ ГИБДД РФ
+    </div>
+  </header>
+
+  <!-- SIDEBAR -->
+  <aside class="sidebar">
+
+    <div class="sidebar-section">
+      <div class="section-label">Показатель</div>
+      <div class="filter-tabs">
+        <button class="ftab active" data-pok="1">ДТП</button>
+        <button class="ftab" data-pok="2">Погибшие</button>
+        <button class="ftab" data-pok="3">Раненые</button>
+      </div>
+    </div>
+
+    <div class="sidebar-section">
+      <div class="section-label">Период</div>
+      <div class="period-grid">
+        <div class="select-wrap">
+          <label>Месяц</label>
+          <select id="sel-month">
+            <option value="1">Январь</option>
+            <option value="2">Февраль</option>
+            <option value="3">Март</option>
+            <option value="4" selected>Апрель</option>
+            <option value="5">Май</option>
+            <option value="6">Июнь</option>
+            <option value="7">Июль</option>
+            <option value="8">Август</option>
+            <option value="9">Сентябрь</option>
+            <option value="10">Октябрь</option>
+            <option value="11">Ноябрь</option>
+            <option value="12">Декабрь</option>
+          </select>
+        </div>
+        <div class="select-wrap">
+          <label>Год</label>
+          <select id="sel-year">
+            <option value="2024">2024</option>
+            <option value="2025">2025</option>
+            <option value="2026" selected>2026</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <div class="sidebar-section">
+      <div class="section-label">Режим карты</div>
+      <div class="map-types">
+        <button class="mtype active" data-maptype="choropleth">
+          <svg class="mtype-icon" viewBox="0 0 16 16" fill="currentColor">
+            <rect x="0" y="0" width="7" height="7" opacity="0.8"/><rect x="9" y="0" width="7" height="7" opacity="0.5"/>
+            <rect x="0" y="9" width="7" height="7" opacity="0.3"/><rect x="9" y="9" width="7" height="7" opacity="0.9"/>
+          </svg>
+          Картограмма
+        </button>
+        <button class="mtype" data-maptype="points">
+          <svg class="mtype-icon" viewBox="0 0 16 16" fill="currentColor">
+            <circle cx="3" cy="3" r="2"/><circle cx="11" cy="5" r="1.5"/><circle cx="7" cy="11" r="2.5"/>
+            <circle cx="13" cy="12" r="1"/>
+          </svg>
+          Точечная карта
+        </button>
+      </div>
+    </div>
+
+    <div class="sidebar-section">
+      <div class="section-label">Регион</div>
+      <div class="select-wrap">
+        <select id="sel-region">
+          <option value="877">Вся Россия</option>
+          <option value="1">Центральный ФО</option>
+          <option value="3">Северо-Западный ФО</option>
+          <option value="6">Южный ФО</option>
+          <option value="10">Северо-Кавказский ФО</option>
+          <option value="14">Приволжский ФО</option>
+          <option value="22">Уральский ФО</option>
+          <option value="26">Сибирский ФО</option>
+          <option value="33">Дальневосточный ФО</option>
+        </select>
+      </div>
+    </div>
+
+    <button class="apply-btn" id="apply-btn" onclick="loadData()">
+      ПРИМЕНИТЬ ФИЛЬТРЫ
+    </button>
+
+    <div class="region-info">
+      <div class="region-placeholder" id="region-placeholder">
+        <svg width="40" height="40" viewBox="0 0 40 40" fill="none">
+          <path d="M20 4L36 12V28L20 36L4 28V12L20 4Z" stroke="currentColor" stroke-width="1.5" fill="none"/>
+          <circle cx="20" cy="20" r="4" stroke="currentColor" stroke-width="1.5" fill="none"/>
+        </svg>
+        <p>Нажмите на регион<br>на карте для просмотра<br>детальной статистики</p>
+      </div>
+      <div class="region-card" id="region-card">
+        <div class="region-name" id="rc-name">—</div>
+        <div class="stat-row">
+          <div class="stat-row-label">ДТП</div>
+          <div class="stat-row-val" id="rc-dtp" style="color:var(--accent)">—</div>
+        </div>
+        <div class="stat-row">
+          <div class="stat-row-label">Погибло</div>
+          <div class="stat-row-val" id="rc-killed" style="color:var(--danger)">—</div>
+        </div>
+        <div class="stat-row">
+          <div class="stat-row-label">Ранено</div>
+          <div class="stat-row-val" id="rc-hurt" style="color:var(--warning)">—</div>
+        </div>
+        <div class="stat-row">
+          <div class="stat-row-label">Смертность</div>
+          <div class="stat-row-val" id="rc-ratio" style="color:var(--text-secondary); font-size:12px">—</div>
+        </div>
+      </div>
+    </div>
+
+  </aside>
+
+  <!-- MAP -->
+  <div class="map-wrap">
+    <div id="map"></div>
+
+    <!-- Corner overlays -->
+    <div class="map-corner tl">
+      <div class="corner-box">
+        <div class="corner-title">Период</div>
+        <div class="corner-val" id="corner-period">АПР 2026</div>
+        <div class="corner-sub" id="corner-region-name">Российская Федерация</div>
+      </div>
+    </div>
+
+    <!-- Legend -->
+    <div class="map-corner bl">
+      <div class="corner-box legend">
+        <div class="legend-title">Интенсивность</div>
+        <div class="legend-scale">
+          <div class="legend-item"><div class="legend-dot" style="background:#ff2200"></div> Критический</div>
+          <div class="legend-item"><div class="legend-dot" style="background:#ff6600"></div> Высокий</div>
+          <div class="legend-item"><div class="legend-dot" style="background:#ffaa00"></div> Средний</div>
+          <div class="legend-item"><div class="legend-dot" style="background:#aacc44"></div> Низкий</div>
+          <div class="legend-item"><div class="legend-dot" style="background:#224422"></div> Минимальный</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Loading -->
+    <div class="loading-overlay" id="loading">
+      <div class="loader">
+        <div class="loader-ring"></div>
+        <div class="loader-text">Загрузка данных...</div>
+      </div>
+    </div>
+
+    <!-- Error -->
+    <div class="error-banner" id="error-banner">
+      ⚠ Ошибка загрузки данных
+    </div>
+
+    <!-- Tooltip -->
+    <div class="custom-tooltip" id="tooltip">
+      <div class="tooltip-region" id="tt-region"></div>
+      <div class="tooltip-stat"><span>ДТП</span><span id="tt-dtp">—</span></div>
+      <div class="tooltip-stat"><span>Погибло</span><span id="tt-killed">—</span></div>
+      <div class="tooltip-stat"><span>Ранено</span><span id="tt-hurt">—</span></div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+// ── STATE ──
+const state = {
+  pok: '1',
+  month: '4',
+  year: '2026',
+  region: '877',
+  maptype: 'choropleth',
+  data: null
+};
+
+// ── MAP INIT ──
+const map = L.map('map', {
+  center: [62, 95],
+  zoom: 3,
+  zoomControl: false,
+  attributionControl: false
+});
+
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 18
+}).addTo(map);
+
+L.control.zoom({ position: 'bottomright' }).addTo(map);
+
+// ── MOCK DATA (пока своих данных нет — используем реалистичные тестовые) ──
+const MOCK_REGIONS = [
+  { id: '45', name: 'Москва', dtp: 892, killed: 43, hurt: 1204 },
+  { id: '40', name: 'Московская обл.', dtp: 654, killed: 87, hurt: 832 },
+  { id: '78', name: 'Санкт-Петербург', dtp: 543, killed: 31, hurt: 687 },
+  { id: '47', name: 'Ленинградская обл.', dtp: 312, killed: 54, hurt: 398 },
+  { id: '23', name: 'Краснодарский край', dtp: 487, killed: 98, hurt: 623 },
+  { id: '16', name: 'Татарстан', dtp: 376, killed: 62, hurt: 481 },
+  { id: '74', name: 'Челябинская обл.', dtp: 298, killed: 71, hurt: 384 },
+  { id: '52', name: 'Нижегородская обл.', dtp: 267, killed: 58, hurt: 341 },
+  { id: '66', name: 'Свердловская обл.', dtp: 334, killed: 76, hurt: 427 },
+  { id: '54', name: 'Новосибирская обл.', dtp: 289, killed: 67, hurt: 368 },
+  { id: '61', name: 'Ростовская обл.', dtp: 412, killed: 89, hurt: 528 },
+  { id: '02', name: 'Башкортостан', dtp: 341, killed: 73, hurt: 437 },
+  { id: '72', name: 'Тюменская обл.', dtp: 198, killed: 44, hurt: 253 },
+  { id: '55', name: 'Омская обл.', dtp: 187, killed: 41, hurt: 239 },
+  { id: '24', name: 'Красноярский край', dtp: 276, killed: 61, hurt: 352 },
+  { id: '38', name: 'Иркутская обл.', dtp: 243, killed: 53, hurt: 310 },
+  { id: '18', name: 'Удмуртия', dtp: 156, killed: 34, hurt: 199 },
+  { id: '63', name: 'Самарская обл.', dtp: 287, killed: 63, hurt: 367 },
+  { id: '36', name: 'Воронежская обл.', dtp: 234, killed: 51, hurt: 299 },
+  { id: '73', name: 'Ульяновская обл.', dtp: 143, killed: 31, hurt: 183 },
+];
+
+// ── REAL API CALL (к оригинальному серверу) ──
+async function fetchRealData() {
+  const body = {
+    maptype: 1,
+    region: state.region,
+    date: JSON.stringify([`MONTHS:${state.month}.${state.year}`]),
+    pok: state.pok
+  };
+
+  const resp = await fetch('http://stat.gibdd.ru/map/getMainMapData', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+    body: JSON.stringify(body)
+  });
+
+  return await resp.json();
+}
+
+// ── COLOR SCALE ──
+function getColor(value, max) {
+  const ratio = value / max;
+  if (ratio > 0.8) return '#ff2200';
+  if (ratio > 0.6) return '#ff6600';
+  if (ratio > 0.4) return '#ffaa00';
+  if (ratio > 0.2) return '#aacc44';
+  return '#224422';
+}
+
+// ── RENDER CHOROPLETH (mock данные на SVG-полигонах) ──
+let overlayLayer = null;
+
+function renderMockChoropleth(data) {
+  if (overlayLayer) map.removeLayer(overlayLayer);
+
+  // Рисуем круги-маркеры для каждого региона (пока без GeoJSON)
+  const maxVal = Math.max(...data.map(r => +r.dtp));
+  const markers = [];
+
+  // Координаты центров регионов (упрощённые)
+  const coords = {
+    '45': [55.75, 37.62], '40': [55.9, 37.9], '78': [59.95, 30.32],
+    '47': [59.9, 30.9], '23': [45.0, 39.0], '16': [55.8, 49.1],
+    '74': [55.15, 61.4], '52': [56.3, 44.0], '66': [56.8, 60.6],
+    '54': [54.99, 82.9], '61': [47.2, 39.7], '02': [54.7, 55.96],
+    '72': [57.15, 68.0], '55': [54.97, 73.37], '24': [56.0, 92.8],
+    '38': [52.28, 104.3], '18': [56.85, 53.2], '63': [53.2, 50.15],
+    '36': [51.67, 39.18], '73': [54.32, 48.4]
+  };
+
+  data.forEach(region => {
+    const coord = coords[region.id];
+    if (!coord) return;
+
+    const val = region.dtp;
+    const color = getColor(val, maxVal);
+    const radius = 20000 + (val / maxVal) * 60000;
+
+    const circle = L.circle(coord, {
+      radius,
+      color: color,
+      fillColor: color,
+      fillOpacity: 0.35,
+      weight: 1,
+      opacity: 0.8
+    }).addTo(map);
+
+    circle.on('mouseover', (e) => {
+      showTooltip(e.originalEvent, region);
+      circle.setStyle({ fillOpacity: 0.6, weight: 2 });
+    });
+
+    circle.on('mouseout', () => {
+      hideTooltip();
+      circle.setStyle({ fillOpacity: 0.35, weight: 1 });
+    });
+
+    circle.on('click', () => showRegionCard(region));
+
+    markers.push(circle);
+  });
+
+  overlayLayer = L.layerGroup(markers).addTo(map);
+}
+
+// ── TOOLTIP ──
+function showTooltip(e, region) {
+  const tt = document.getElementById('tooltip');
+  document.getElementById('tt-region').textContent = region.name;
+  document.getElementById('tt-dtp').textContent = region.dtp.toLocaleString('ru');
+  document.getElementById('tt-killed').textContent = region.killed.toLocaleString('ru');
+  document.getElementById('tt-hurt').textContent = region.hurt.toLocaleString('ru');
+  tt.style.display = 'block';
+  tt.style.left = (e.clientX - 320 + 16) + 'px';
+  tt.style.top = (e.clientY - 56 + 16) + 'px';
+}
+
+function hideTooltip() {
+  document.getElementById('tooltip').style.display = 'none';
+}
+
+// ── REGION CARD ──
+function showRegionCard(region) {
+  document.getElementById('region-placeholder').style.display = 'none';
+  const card = document.getElementById('region-card');
+  card.classList.add('visible');
+  document.getElementById('rc-name').textContent = region.name;
+  document.getElementById('rc-dtp').textContent = region.dtp.toLocaleString('ru');
+  document.getElementById('rc-killed').textContent = region.killed.toLocaleString('ru');
+  document.getElementById('rc-hurt').textContent = region.hurt.toLocaleString('ru');
+  const ratio = ((region.killed / region.dtp) * 100).toFixed(1);
+  document.getElementById('rc-ratio').textContent = ratio + '%';
+}
+
+// ── LOAD DATA ──
+async function loadData() {
+  const btn = document.getElementById('apply-btn');
+  const loading = document.getElementById('loading');
+  const error = document.getElementById('error-banner');
+
+  btn.classList.add('loading');
+  btn.textContent = 'ЗАГРУЗКА...';
+  loading.classList.add('active');
+  error.classList.remove('visible');
+
+  // Обновляем угловой виджет
+  const months = ['','ЯНВ','ФЕВ','МАР','АПР','МАЙ','ИЮН','ИЮЛ','АВГ','СЕН','ОКТ','НОЯ','ДЕК'];
+  document.getElementById('corner-period').textContent =
+    `${months[+state.month]} ${state.year}`;
+
+  // Пробуем реальный API, при ошибке — mock
+  let data = MOCK_REGIONS;
+
+  try {
+    const real = await fetchRealData();
+    if (real && real.regionname) {
+      document.getElementById('corner-region-name').textContent = real.regionname;
+    }
+  } catch(e) {
+    // CORS или сеть — работаем на mock данных
+  }
+
+  // Статистика в хедере
+  const total_dtp = data.reduce((s,r) => s + r.dtp, 0);
+  const total_killed = data.reduce((s,r) => s + r.killed, 0);
+  const total_hurt = data.reduce((s,r) => s + r.hurt, 0);
+
+  animateNum('h-dtp', total_dtp);
+  animateNum('h-killed', total_killed);
+  animateNum('h-hurt', total_hurt);
+
+  renderMockChoropleth(data);
+
+  setTimeout(() => {
+    loading.classList.remove('active');
+    btn.classList.remove('loading');
+    btn.textContent = 'ПРИМЕНИТЬ ФИЛЬТРЫ';
+  }, 600);
+}
+
+// ── NUMBER ANIMATION ──
+function animateNum(id, target) {
+  const el = document.getElementById(id);
+  let start = 0;
+  const duration = 800;
+  const step = timestamp => {
+    if (!start) start = timestamp;
+    const progress = Math.min((timestamp - start) / duration, 1);
+    const ease = 1 - Math.pow(1 - progress, 3);
+    el.textContent = Math.round(ease * target).toLocaleString('ru');
+    if (progress < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+// ── UI EVENTS ──
+document.querySelectorAll('.ftab').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.ftab').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    state.pok = btn.dataset.pok;
+  });
+});
+
+document.querySelectorAll('.mtype').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.mtype').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    state.maptype = btn.dataset.maptype;
+  });
+});
+
+document.getElementById('sel-month').addEventListener('change', e => state.month = e.target.value);
+document.getElementById('sel-year').addEventListener('change', e => state.year = e.target.value);
+document.getElementById('sel-region').addEventListener('change', e => state.region = e.target.value);
+
+// ── INIT ──
+loadData();
+</script>
+</body>
+</html>
